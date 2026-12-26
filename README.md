@@ -83,6 +83,24 @@ bin\Release\net10.0-windows10.0.19041.0\drcom.exe
 - 仅支持 Dr.COM 门户 `login_method=1` 的学校
 - 仅 Windows（WinRT Radio + schtasks）
 
+## Linux 端（`linux/`）
+
+同一仓库内的 Go 版客户端，与 Windows 端协议一致（同一套 AES-128-ECB 登录/注销、chkstatus、online_list）：
+
+- 源码与说明见 [`linux/README.md`](linux/README.md)
+- 功能：`status` / `online` / `login` / `logout` / `watch`（常驻保活）/ `accounts` / `check`
+- 多账号轮换：`accounts` 数组 + `rotate_after_fails`，成功后回写 `active`
+- 热点常驻：`hotspot.enabled` 守护 hostapd（Linux 上无法用 WinRT，改由 hostapd 承担热点）
+- 交叉编译：`cd linux && make build-linux`（amd64 / arm64 静态二进制）
+
+```sh
+cd linux
+make build-linux
+sudo sh deploy/install.sh dist/drcom-linux-amd64
+drcom -c /etc/drcom/config.json check
+sudo systemctl enable --now drcom
+```
+
 ## License
 
 MIT

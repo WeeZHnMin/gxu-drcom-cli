@@ -1,0 +1,26 @@
+[Unit]
+Description=Dr.COM eportal campus network login (drcom-linux)
+Documentation=https://github.com/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 配置文件路径（chmod 600，内含密码）
+ExecStart=/usr/local/bin/drcom -c /etc/drcom/config.json watch
+Restart=always
+RestartSec=5
+# 日志走 journald
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=drcom
+# 加固
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# 允许写日志/状态（如需）
+ReadWritePaths=/var/log
+
+[Install]
+WantedBy=multi-user.target

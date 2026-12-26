@@ -1,0 +1,11 @@
+# 本地产物
+/dist/
+/config.json
+*.exe
+*.test
+
+# 编辑器/系统
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
