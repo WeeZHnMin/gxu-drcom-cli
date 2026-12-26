@@ -24,6 +24,10 @@ Dr.COM 校园网门户（广西大学 GXU-WLAN）的终端管理工具：登录�
 - `6) Uninstall boot task` / `drcom auto uninstall`：删除开机启动任务
 - `drcom auto set <06:30> <23:30> <dayAccount> <nightAccount> [intervalSec] [wlanResetSec]`
 - `drcom auto show` —— 查看当前配置与当前时段目标账号
+- 个人热点（原 `8) Personal hotspot`）已并入 `7) Auto switch` 菜单（`7) -> 7) Personal hotspot`）及配置 `Auto.ForceHotspot`，随自动轮换一起启停：
+  - 自动轮换运行期间（前台守护或开机任务守护）每轮保持个人热点 ON（即使无网络）
+  - `drcom hotspot on|off|status` 单独查看/切换该开关
+  - 关闭自动轮换（`4) Disable` / `drcom auto off`）或关闭 ForceHotspot 时，热点恢复系统正常控制（本工具强制打开的热点会被关闭）
 
 守护进程每 `intervalSec`（默认 30s）检查一次：
 - WLAN 无线电关闭 → 自动打开并连接 GXU-WLAN
