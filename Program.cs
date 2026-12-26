@@ -76,6 +76,7 @@ public static class Program
             "account" => await AccountCmdAsync(cfg, args.Skip(1).ToArray()),
             "auto" => await AutoCmdAsync(cfg, args.Skip(1).ToArray()),
             "stress" => await StressCmdAsync(cfg, args.Skip(1).ToArray()),
+            "hotspot" => await HotspotCmdAsync(cfg, args.Skip(1).ToArray()),
             _ => await MenuAsync(cfg),
         };
     }
@@ -429,6 +430,55 @@ public static class Program
         return 1;
     }
 
+    // ---------------- hotspot (personal hotspot force on/off) ----------------
+
+    private static async Task<int> HotspotCmdAsync(AppConfig cfg, string[] args)
+    {
+        var sub = args.Length > 0 ? args[0].ToLowerInvariant() : "status";
+        if (sub == "status")
+        {
+            var on = cfg.Auto.ForceHotspot;
+            Console.WriteLine($"Hotspot state: {Hotspot.State()} | Force-hotspot: {(on ? "ON (keep hotspot on)" : "OFF (normal)")}");
+            return 0;
+        }
+        if (sub == "on" || sub == "off")
+        {
+            cfg.Auto.ForceHotspot = sub == "on";
+            ConfigStore.Save(cfg);
+            if (sub == "on")
+            {
+                var ok = await Hotspot.StartAsync();
+                Console.WriteLine($"Force hotspot ENABLED. Hotspot now: {Hotspot.State()} (start {(ok ? "OK" : "FAIL")})");
+            }
+            else
+            {
+                Console.WriteLine($"Force hotspot DISABLED. Hotspot now: {Hotspot.State()} (normal system control)");
+            }
+            return 0;
+        }
+        Console.WriteLine("Usage: hotspot status | hotspot on | hotspot off");
+        return 1;
+    }
+
+    private static async Task HotspotMenuAsync(AppConfig cfg)
+    {
+        while (true)
+        {
+            Console.WriteLine();
+            Console.WriteLine("=== PERSONAL HOTSPOT ===");
+            Console.WriteLine($"  Hotspot state: {Hotspot.State()}");
+            Console.WriteLine($"  Force-hotspot: {(cfg.Auto.ForceHotspot ? "ON  (keep hotspot on all the time, ignores system)" : "OFF (normal)")}");
+            Console.WriteLine(" 1) Force hotspot ON  (keep on, even if no network)");
+            Console.WriteLine(" 2) Force hotspot OFF (normal)");
+            Console.WriteLine(" 0) Back");
+            Console.Write("> ");
+            var c = Console.ReadLine()?.Trim();
+            if (c == "1") await HotspotCmdAsync(cfg, new[] { "on" });
+            else if (c == "2") await HotspotCmdAsync(cfg, new[] { "off" });
+            else if (c == "0" || string.IsNullOrEmpty(c)) return;
+        }
+    }
+
     // ---------------- auto switch ----------------
 
     private static string CurrentOnlineAccount(OnlineStatus st)
@@ -649,6 +699,36 @@ Get-CimInstance Win32_Process -Filter "Name='drcom.exe'" | Where-Object { $_.Com
         return 1;
     }
 
+    /// <summary>Start the auto switch daemon in the background (non-blocking, detached process).
+    /// Returns the PID. The daemon itself exits when config Enabled=false.</summary>
+    private static int StartAutoDetached()
+    {
+        var exe = Environment.ProcessPath ?? System.Diagnostics.Process.GetCurrentProcess().MainModule!.FileName!;
+        var psi = new System.Diagnostics.ProcessStartInfo(exe, $"--config \"{ConfigStore.Path}\" --auto-run")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
+            RedirectStandardOutput = false,
+            RedirectStandardError = false,
+        };
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        return p.Id;
+    }
+
+    /// <summary>Hidden mode: run daemon detached and write its own log. (used by menu 2)</summary>
+    private static int StartAutoBackgroundAndReport()
+    {
+        try
+        {
+            var pid = StartAutoDetached();
+            Console.WriteLine($"Auto switch daemon started in background (PID {pid}). Window is not blocked.");
+            Console.WriteLine("Use 4) Disable auto switch or 'drcom auto off' to stop it.");
+            return pid;
+        }
+        catch (Exception ex) { Console.WriteLine("Start failed: " + ex.Message); return -1; }
+    }
+
     private static async Task<int> AutoRunAsync(AppConfig cfg)
     {
         var auto = cfg.Auto;
@@ -687,6 +767,15 @@ Get-CimInstance Win32_Process -Filter "Name='drcom.exe'" | Where-Object { $_.Com
                     {
                         Log("Auto switch DISABLED (config Enabled=false) -> exiting.");
                         break;
+                    }
+
+                    // Force-hotspot: keep the personal hotspot ON every round (even with no network)
+                    if (cfg.Auto.ForceHotspot)
+                    {
+                        var was = Hotspot.State();
+                        await Hotspot.EnforceAsync();
+                        var now = Hotspot.State();
+                        if (was != "On" && now == "On") Log($"Force-hotspot: hotspot turned ON (was {was})");
                     }
 
                     {
@@ -908,7 +997,7 @@ Get-CimInstance Win32_Process -Filter "Name='drcom.exe'" | Where-Object { $_.Com
             Console.WriteLine($"  Status: {(cfg.Auto.Enabled ? "ENABLED" : "DISABLED")}");
             Console.WriteLine("  " + AutoSwitch.Describe(cfg, DateTime.Now));
             Console.WriteLine(" 1) Configure (day window / accounts)");
-            Console.WriteLine(" 2) Start auto switch (foreground, Ctrl+C to stop)");
+            Console.WriteLine(" 2) Start auto switch (background, non-blocking)");
             Console.WriteLine(" 3) Enable auto switch (start now)");
             Console.WriteLine(" 4) Disable auto switch (stop now)");
             Console.WriteLine(" 5) Install boot task (run on boot, no logon)");
@@ -927,7 +1016,11 @@ Get-CimInstance Win32_Process -Filter "Name='drcom.exe'" | Where-Object { $_.Com
                 ConfigStore.Save(cfg);
                 Console.WriteLine("Saved.");
             }
-            else if (c == "2") { await AutoRunAsync(cfg); }
+            else if (c == "2")
+            {
+                cfg.Auto.Enabled = true; ConfigStore.Save(cfg);
+                StartAutoBackgroundAndReport();
+            }
             else if (c == "3") { SetAutoEnabled(cfg, true); }
             else if (c == "4") { SetAutoEnabled(cfg, false); }
             else if (c == "5") { InstallAutoTask(cfg); }
@@ -951,6 +1044,7 @@ Get-CimInstance Win32_Process -Filter "Name='drcom.exe'" | Where-Object { $_.Com
             Console.WriteLine(" 5) WLAN on/off");
             Console.WriteLine(" 6) Accounts");
             Console.WriteLine(" 7) Auto switch (schedule)");
+            Console.WriteLine(" 8) Personal hotspot (force on/off)");
             Console.WriteLine(" 0) Exit");
             Console.Write("> ");
             var choice = Console.ReadLine()?.Trim();
@@ -982,6 +1076,7 @@ Get-CimInstance Win32_Process -Filter "Name='drcom.exe'" | Where-Object { $_.Com
                     break;
                 case "6": await AccountMenuAsync(cfg); break;
                 case "7": await AutoMenuAsync(cfg); break;
+                case "8": await HotspotMenuAsync(cfg); break;
                 case "0": return 0;
                 default: break;
             }

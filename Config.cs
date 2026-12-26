@@ -20,6 +20,7 @@ public class AutoConfig
     public string NightAccount { get; set; } = "";
     public int IntervalSec { get; set; } = 30;
     public int WlanResetSec { get; set; } = 3; // auto switch: WLAN off -> wait N sec -> on -> connect
+    public bool ForceHotspot { get; set; } = false; // keep personal hotspot ON all the time
 }
 
 public class AppConfig
