@@ -30,6 +30,50 @@ type HotspotConfig struct {
 	ConfigFile string `json:"-"`
 }
 
+// APGuardConfig 控制 watch 模式下对 NetworkManager AP 连接（热点）的守护：
+// 只要扫描到该接口上存在对应 SSID 的 AP 连接，且当前没有处于 activated 状态，就执行 nmcli con up。
+// 接口（网卡）被拔掉时静默跳过，不影响 drcom 主流程。
+type APGuardConfig struct {
+	// Enabled 是否启用 AP 守护。
+	Enabled bool `json:"enabled"`
+	// Interface 热点网卡（如 wlx688fc9cb2a01）；为空时按 Connection 查找。
+	Interface string `json:"interface,omitempty"`
+	// Connection NetworkManager 连接名（如 WeizmComp）。
+	Connection string `json:"connection,omitempty"`
+	// CheckIntervalSec 守护检查间隔（默认 10 秒）。
+	CheckIntervalSec int `json:"check_interval_sec,omitempty"`
+}
+
+// Disabled 表示显式关闭 AP 守护（开关文件存在即视为关闭）。
+func (a APGuardConfig) Disabled() bool {
+	return !a.Enabled
+}
+
+// AutoSwitchConfig 定时自动切换账号（6:30-23:30 用白天账号，其余用夜间账号）。
+type AutoSwitchConfig struct {
+	// Enabled 主开关：关闭后整个自动切换（含开机任务守护逻辑）不执行任何动作。
+	Enabled bool `json:"enabled"`
+	// DayAccount 白天账号（索引或用户名/前缀），默认 2201300223。
+	DayAccount string `json:"day_account,omitempty"`
+	// NightAccount 夜间账号，默认 19950020。
+	NightAccount string `json:"night_account,omitempty"`
+	// DayStart / DayEnd 白天时间段，默认 06:30 / 23:30。
+	DayStart string `json:"day_start,omitempty"`
+	DayEnd   string `json:"day_end,omitempty"`
+	// GXUInterface 校园网网卡，默认 wlp3s0。
+	GXUInterface string `json:"gxu_interface,omitempty"`
+	// GXUSSID 校园网 SSID，默认 GXU-WLAN。
+	GXUSSID string `json:"gxu_ssid,omitempty"`
+	// CheckIntervalSec 检查间隔，默认 20 秒。
+	CheckIntervalSec int `json:"check_interval_sec,omitempty"`
+	// RetriesBeforeReset 连续失败多少次后重置网卡（关->开）再登录，默认 3。
+	RetriesBeforeReset int `json:"retries_before_reset,omitempty"`
+	// DisableHotspot 为 true 时自动切换不再联动管理 AP 热点守护。
+	DisableHotspot bool `json:"disable_hotspot,omitempty"`
+	// KeepHotspot 持续打开 AP 热点（WeizmComp）：true 则热点被关自动拉起，false 则普通热点不守护。
+	KeepHotspot bool `json:"keep_hotspot,omitempty"`
+}
+
 // Config 是配置文件结构。字段均有与广西大学 portal 对齐的默认值。
 type Config struct {
 	// PortalHost eportal/drcom 主机（IP 或域名）。默认 172.17.0.2。
@@ -68,6 +112,12 @@ type Config struct {
 
 	// Hotspot hostapd 热点守护
 	Hotspot HotspotConfig `json:"hotspot,omitempty"`
+
+	// APGuard NetworkManager AP（热点）守护
+	APGuard APGuardConfig `json:"ap_guard,omitempty"`
+
+	// AutoSwitch 定时自动切换账号
+	AutoSwitch AutoSwitchConfig `json:"auto_switch,omitempty"`
 
 	// CheckIntervalSec watch 模式下两次在线检查间隔。默认 30。
 	CheckIntervalSec int `json:"check_interval_sec"`
@@ -162,6 +212,33 @@ func (c *Config) applyDefaults() {
 	if c.Hotspot.HostapdBin == "" {
 		c.Hotspot.HostapdBin = "hostapd"
 	}
+	if c.APGuard.CheckIntervalSec == 0 {
+		c.APGuard.CheckIntervalSec = 10
+	}
+	if c.AutoSwitch.DayAccount == "" {
+		c.AutoSwitch.DayAccount = "2201300223"
+	}
+	if c.AutoSwitch.NightAccount == "" {
+		c.AutoSwitch.NightAccount = "19950020"
+	}
+	if c.AutoSwitch.DayStart == "" {
+		c.AutoSwitch.DayStart = "06:30"
+	}
+	if c.AutoSwitch.DayEnd == "" {
+		c.AutoSwitch.DayEnd = "23:30"
+	}
+	if c.AutoSwitch.GXUInterface == "" {
+		c.AutoSwitch.GXUInterface = "wlp3s0"
+	}
+	if c.AutoSwitch.GXUSSID == "" {
+		c.AutoSwitch.GXUSSID = "GXU-WLAN"
+	}
+	if c.AutoSwitch.CheckIntervalSec == 0 {
+		c.AutoSwitch.CheckIntervalSec = 20
+	}
+	if c.AutoSwitch.RetriesBeforeReset == 0 {
+		c.AutoSwitch.RetriesBeforeReset = 3
+	}
 	if c.Active < 0 {
 		c.Active = 0
 	}
@@ -204,10 +281,25 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// Client 根据配置创建 portal 客户端。
+// Client 根据配置创建 portal 客户端；interface 指定时绑定该网卡发送。
 func (c *Config) Client() *portal.Client {
-	return portal.NewClient(c.PortalScheme, c.PortalHost, c.ChkPort, c.EportalPort,
+	cl := portal.NewClient(c.PortalScheme, c.PortalHost, c.ChkPort, c.EportalPort,
 		timeDuration(c.HTTPTimeoutSec))
+	if c.Interface != "" && c.Interface != "auto" {
+		cl.SetBindInterface(c.Interface)
+	}
+	return cl
+}
+
+// DefaultConfigPath 返回默认配置文件路径：$DRCOM_CONFIG → ./config.json → /etc/drcom/config.json。
+func DefaultConfigPath() string {
+	if p := os.Getenv("DRCOM_CONFIG"); p != "" {
+		return p
+	}
+	if fi, err := os.Stat("config.json"); err == nil && !fi.IsDir() {
+		return "config.json"
+	}
+	return "/etc/drcom/config.json"
 }
 
 // ActiveIndex 返回当前账号索引（多账号模式）。
@@ -271,9 +363,10 @@ func SaveAccounts(c *Config, path string) error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	// 尽量保留原文件权限
+	// 尽量保留原文件权限与属主/属组（避免 root 写回后变成 root:root 让普通用户读不到）
 	if fi, err := os.Stat(path); err == nil {
 		_ = os.Chmod(tmp, fi.Mode().Perm())
+		inheritOwner(tmp, fi)
 	}
 	return os.Rename(tmp, path)
 }
@@ -285,3 +378,6 @@ func (c *Config) Dir() string {
 	}
 	return filepath.Dir(c.configPath)
 }
+
+// Path 返回配置文件路径（Load 时记录）。
+func (c *Config) Path() string { return c.configPath }

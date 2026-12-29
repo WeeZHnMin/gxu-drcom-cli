@@ -181,6 +181,14 @@ func (s ChkStatus) UID() string {
 	return ""
 }
 
+// Field 返回指定字段的字符串形式（不存在或为 nil 时返回空串）。
+func (s ChkStatus) Field(name string) string {
+	if v, ok := s[name]; ok && v != nil {
+		return fmt.Sprint(v)
+	}
+	return ""
+}
+
 // Summary 输出类似 diag.mjs 的状态摘要。
 func (s ChkStatus) Summary() string {
 	if !s.Online() {

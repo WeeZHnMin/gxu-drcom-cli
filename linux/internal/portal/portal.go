@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -50,6 +51,11 @@ type Client struct {
 
 	// Rand 返回 [500, 10499]，与页面 Math.floor(Math.random()*10000+500) 一致；测试可注入。
 	Rand func() int
+
+	// BindIF 非空时，所有请求的 socket 绑定到该网卡（SO_BINDTODEVICE）。
+	// 用于多网卡环境下强制门户流量走指定网卡，不受系统默认路由影响。
+	BindIF string
+	dialer *net.Dialer
 }
 
 // NewClient 创建客户端，空字段使用默认值。
@@ -75,6 +81,22 @@ func NewClient(scheme, host string, chkPort, eportalPort int, timeout time.Durat
 		Callback:     DefaultCallback,
 		HTTP:         &http.Client{Timeout: timeout},
 		Rand:         func() int { return rand.Intn(10000) + 500 },
+	}
+}
+
+// SetBindInterface 让后续所有请求绑定到指定网卡（空字符串=解除绑定，走系统默认路由）。
+func (c *Client) SetBindInterface(iface string) {
+	c.BindIF = iface
+	c.dialer = bindDialer(iface)
+	if c.HTTP != nil {
+		tr := &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+		}
+		if c.dialer != nil {
+			d := c.dialer
+			tr.DialContext = d.DialContext
+		}
+		c.HTTP.Transport = tr
 	}
 }
 
